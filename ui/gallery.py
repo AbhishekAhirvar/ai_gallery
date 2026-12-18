@@ -10,7 +10,7 @@ from services.face_clusterer import PersonCluster
 from services.file_handler import FileHandler
 from services.face_detector import FaceEmbedding
 
-@st.cache_data(show_spinner=False)
+@st.cache_data(show_spinner=False, ttl=600, max_entries=256)
 def get_cached_thumbnail(path: str) -> Optional[str]:
     """Cache the base64 encoding of thumbnails to prevent disk I/O on every rerun."""
     if path and os.path.exists(path):
@@ -20,7 +20,7 @@ def get_cached_thumbnail(path: str) -> Optional[str]:
             return f"data:image/jpeg;base64,{b64}"
     return None
 
-@st.cache_data(show_spinner=False)
+@st.cache_data(show_spinner=False, ttl=600, max_entries=256)
 def _get_grid_data(cluster_info: List[Tuple[str, str, int]]) -> Tuple[List[str], List[str]]:
     """
     Prepare base64 images for the grid. Cached to avoid processing on every rerun.
@@ -86,6 +86,7 @@ def render_gallery(
         
         # --- Reset Action ---
         if st.button("🔄 Start Over", type="secondary"):
+            file_handler.cleanup()
             st.session_state.clear()
             st.rerun()
         st.markdown("---")

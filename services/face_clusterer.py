@@ -27,13 +27,13 @@ Example usage:
         print(f"Best thumbnail: {cluster.thumbnail_path}")
 """
 
-from typing import List, Dict, Optional, Tuple
+from __future__ import annotations
+from typing import TYPE_CHECKING, List, Dict, Optional, Tuple
 from dataclasses import dataclass, field
 from collections import Counter
 from pathlib import Path
 
 import numpy as np
-from sklearn.cluster import DBSCAN
 
 from config import (
     MIN_CLUSTER_SIZE,
@@ -43,7 +43,8 @@ from config import (
     YAW_FRONTALITY_THRESH,
     CONFIDENCE_QUALITY_THRESH
 )
-from services.face_detector import FaceEmbedding
+if TYPE_CHECKING:
+    from services.face_detector import FaceEmbedding
 
 
 @dataclass
@@ -314,7 +315,14 @@ class FaceClusterer:
         self._validate_embeddings(face_embeddings)
         
         # Extract embeddings array
-        embeddings = np.array([fe.embedding for fe in face_embeddings])
+        if len(face_embeddings) < self.min_cluster_size:
+            return [], list(face_embeddings)
+        # ArcFace get_feat can return raw vectors. Normalize a copy for both paths.
+        embeddings = np.asarray([fe.embedding for fe in face_embeddings], dtype=np.float32)
+        norms = np.linalg.norm(embeddings, axis=1, keepdims=True)
+        if not np.isfinite(norms).all() or (norms == 0).any():
+            raise ValueError("Invalid embedding norm")
+        embeddings /= norms
         
         # Choose clustering approach based on config
         from config import USE_FAISS_CLUSTERING, FAISS_K_NEIGHBORS
