@@ -88,3 +88,49 @@ def test_normalized_clusters_ignore_magnitude():
     assert not noise
     assert sorted(sorted(group.filenames) for group in groups) == [["0", "1", "2"], ["3", "4", "5"]]
     assert faces[1].embedding[0] == 100
+
+
+@pytest.mark.parametrize("size,workers", [(0, 1), (-1, 1), (1, 0), (1, -1)])
+def test_bad_configuration_never_reads_uploads(size, workers):
+    def files():
+        pytest.fail("consumed a file before validating limits")
+        yield
+    with pytest.raises(ValueError, match="Invalid batch"):
+        process_batches(files(), Detector(), pytest.fail, batch_size=size, workers=workers)
+
+
+def test_empty_upload_is_idle():
+    detector = Detector()
+    result = process_batches([], detector, pytest.fail)
+    assert not detector.calls
+    assert not (result.embeddings or result.failed or result.no_face)
+
+
+def test_workers_finishing_out_of_order_preserve_file_order():
+    from threading import Event
+
+    second_started = Event()
+    def decode(photo):
+        if photo.filename == "first":
+            assert second_started.wait(5)
+        else:
+            second_started.set()
+        return photo.filename
+
+    files = [SimpleNamespace(filename=name) for name in ("first", "second", "third")]
+    progress = []
+    detector = Detector()
+    result = process_batches(files, detector, progress.append, batch_size=2, workers=2, decode=decode)
+    assert detector.calls == [("first", "second"), ("third",)]
+    assert [f.filename for f in result.embeddings] == ["first", "second", "third"]
+    assert progress == [2, 3]
+
+
+def test_all_unreadable_finishes_without_inference():
+    detector = Detector()
+    progress = []
+    files = [SimpleNamespace(filename=str(i), read=lambda: b"broken") for i in range(3)]
+    result = process_batches(files, detector, progress.append, batch_size=2)
+    assert result.failed == ["0", "1", "2"]
+    assert not result.no_face and not detector.calls
+    assert progress == [3]
