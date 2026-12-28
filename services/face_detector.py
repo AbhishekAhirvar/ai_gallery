@@ -15,6 +15,7 @@ from insightface.app.common import Face
 from dataclasses import dataclass
 from typing import List, Optional
 from pathlib import Path
+from uuid import uuid4
 import streamlit as st
 from config import (
     DET_CONF_THRESH,
@@ -85,7 +86,8 @@ class FaceDetector:
     Service for detecting faces and extracting embeddings using InsightFace.
     """
     
-    def __init__(self, batch_size: Optional[int] = None, enable_thumbnails: bool = True):
+    def __init__(self, batch_size: Optional[int] = None, enable_thumbnails: bool = True,
+                 thumbnail_dir: Optional[str] = None):
         """
         Initialize FaceDetector with model loading and validation.
         
@@ -122,7 +124,7 @@ class FaceDetector:
             logger.info(f"Using batch size: {self.batch_size}")
         
         # Setup thumbnails directory
-        self._thumbnails_dir = Path("thumbnails")
+        self._thumbnails_dir = Path(thumbnail_dir or ".") / "thumbnails"
         if self.enable_thumbnails:
             self._thumbnails_dir.mkdir(exist_ok=True)
             # Clean up old thumbnails on initialization
@@ -212,6 +214,7 @@ class FaceDetector:
             ValueError: If inputs are invalid.
         """
         # Validate inputs
+        self.failed_files = set()
         self._validate_inputs(imgs, filenames)
         
         all_embeddings = []
@@ -262,6 +265,7 @@ class FaceDetector:
                         'idx': img_idx
                     })
             except Exception as e:
+                self.failed_files.add(filename)
                 logger.warning(f"Error detecting faces in {filename}: {e}")
                 continue
 
@@ -283,6 +287,7 @@ class FaceDetector:
                     crops.append(aimg)
                     valid_indices.append(i)
                 except Exception as e:
+                    self.failed_files.add(item["filename"])
                     logger.warning(f"Failed to align face in {item['filename']}: {e}")
                     pass
             
@@ -349,13 +354,10 @@ class FaceDetector:
                 face_crop = img[ty1:ty2, tx1:tx2]
                 
                 if face_crop.size > 0:
-                    # Convert BGR to RGB - browsers/JPEG viewers expect RGB order
-                    face_crop_rgb = cv2.cvtColor(face_crop, cv2.COLOR_BGR2RGB)
-                    safe_filename = filename.replace('.', '_')
-                    thumb_filename = f"thumb_{safe_filename}_{f_idx}.jpg"
-                    thumb_path = str(self._thumbnails_dir / thumb_filename)
-                    # Save RGB data
-                    cv2.imwrite(thumb_path, face_crop_rgb)
+                    # OpenCV expects BGR. Use opaque names, never user-provided paths.
+                    thumb_path = str(self._thumbnails_dir / f"{uuid4().hex}.jpg")
+                    if not cv2.imwrite(thumb_path, face_crop):
+                        thumb_path = None
 
             all_embeddings.append(
                 FaceEmbedding(

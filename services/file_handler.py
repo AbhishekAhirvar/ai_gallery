@@ -125,7 +125,7 @@ class FileHandler:
         images = []
         
         for uploaded_file in uploaded_files:
-            filename = uploaded_file.name
+            filename = os.path.basename(uploaded_file.name)
             
             if filename.lower().endswith('.zip'):
                 # Extract images from ZIP
@@ -161,11 +161,11 @@ class FileHandler:
         images = []
         
         try:
-            zip_bytes = zip_file.read()
             zip_file.seek(0)
             
-            with zipfile.ZipFile(io.BytesIO(zip_bytes), 'r') as zf:
-                for name in zf.namelist():
+            with zipfile.ZipFile(zip_file, 'r') as zf:
+                for entry in zf.infolist():
+                    name = entry.filename
                     # Skip macOS metadata and directories
                     if name.startswith('__MACOSX') or name.endswith('/'):
                         continue
@@ -186,8 +186,8 @@ class FileHandler:
                             counter += 1
                         
                         # Extract
-                        with open(save_path, 'wb') as f:
-                            f.write(zf.read(name))
+                        with zf.open(entry) as src, open(save_path, 'wb') as f:
+                            shutil.copyfileobj(src, f, length=1024 * 1024)
                             
                         final_filename = os.path.basename(save_path)
                         images.append(ImageFile(filename=final_filename, path=save_path))
@@ -195,9 +195,8 @@ class FileHandler:
                         # Update store
                         self._image_store[final_filename] = save_path
                         
-        except Exception as e:
-            print(f"Error extracting zip: {e}")
-            pass
+        finally:
+            zip_file.seek(0)
         
         return images
     

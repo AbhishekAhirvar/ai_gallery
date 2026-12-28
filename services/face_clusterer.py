@@ -1,7 +1,7 @@
 """
 Face Clustering Service for VowScan.
 
-Groups face embeddings into person clusters using DBSCAN with cosine distance.
+Groups normalized face embeddings with HDBSCAN and checks proposed assignments.
 Automatically selects the best thumbnail for each cluster based on face quality metrics.
 
 Example usage:
@@ -27,13 +27,13 @@ Example usage:
         print(f"Best thumbnail: {cluster.thumbnail_path}")
 """
 
-from typing import List, Dict, Optional, Tuple
+from __future__ import annotations
+from typing import TYPE_CHECKING, List, Dict, Optional, Tuple
 from dataclasses import dataclass, field
 from collections import Counter
 from pathlib import Path
 
 import numpy as np
-from sklearn.cluster import DBSCAN
 
 from config import (
     MIN_CLUSTER_SIZE,
@@ -43,7 +43,8 @@ from config import (
     YAW_FRONTALITY_THRESH,
     CONFIDENCE_QUALITY_THRESH
 )
-from services.face_detector import FaceEmbedding
+if TYPE_CHECKING:
+    from services.face_detector import FaceEmbedding
 
 
 @dataclass
@@ -84,16 +85,13 @@ class FaceClusterer:
     """
     Service for clustering face embeddings into person groups.
     
-    Uses DBSCAN with cosine distance for automatic grouping without requiring
-    the number of people to be specified in advance. The algorithm automatically
-    identifies core samples (faces that appear frequently) and expands clusters
-    around them while marking outliers as noise.
+    Uses HDBSCAN to propose albums without requiring a person count. Faces in
+    ambiguous proposals, including proposals with multiple detections from one
+    source photo, are returned for manual review.
     
     Attributes:
-        eps: Maximum distance between two samples to be considered neighbors.
-             Lower values create stricter clusters. Default: 0.7
-        min_samples: Minimum number of samples in a neighborhood to form a core point.
-                    This effectively sets the minimum cluster size. Default: 3
+        min_cluster_size: Minimum number of faces in an automatic album.
+        min_samples: HDBSCAN neighborhood size used to estimate density.
         thumbnail_scan_limit: Maximum faces to evaluate when selecting best thumbnail.
                             Prevents excessive computation for large clusters. Default: 50
     """
@@ -277,34 +275,11 @@ class FaceClusterer:
         self, 
         face_embeddings: List[FaceEmbedding]
     ) -> Tuple[List[PersonCluster], List[FaceEmbedding]]:
-        """
-        Cluster face embeddings into person groups using DBSCAN.
-        
-        DBSCAN automatically determines the number of clusters and handles noise.
-        It groups faces based on cosine distance in the embedding space, meaning
-        faces with similar features (likely the same person) are clustered together.
-        
-        Memory optimization: Uses sklearn's built-in cosine metric instead of
-        precomputing the full distance matrix, reducing memory from O(n²) to O(n).
-        
-        Args:
-            face_embeddings: List of FaceEmbedding objects to cluster
-            
-        Returns:
-            Tuple of (clusters, unclustered):
-                - clusters: List of PersonCluster objects, sorted by size (largest first)
-                - unclustered: List of FaceEmbedding objects that didn't form clusters
-                              (noise points according to DBSCAN)
-                              
-        Raises:
-            ValueError: If embeddings have inconsistent dimensions or are invalid
-            
-        Example:
-            >>> clusterer = FaceClusterer(eps=0.7, min_samples=3)
-            >>> clusters, noise = clusterer.cluster(all_faces)
-            >>> print(f"Found {len(clusters)} people in photos")
-            >>> for cluster in clusters:
-            ...     print(f"{cluster.label}: appears in {cluster.photo_count} photos")
+        """Return accepted person albums and every face that needs manual review.
+
+        Normalize without mutating input embeddings. HDBSCAN or the optional
+        FAISS path proposes groups, and both paths pass through the same safety
+        check. Outliers and ambiguous proposals remain available for review.
         """
         # Handle empty input
         if not face_embeddings:
@@ -314,7 +289,14 @@ class FaceClusterer:
         self._validate_embeddings(face_embeddings)
         
         # Extract embeddings array
-        embeddings = np.array([fe.embedding for fe in face_embeddings])
+        if len(face_embeddings) < self.min_cluster_size:
+            return [], list(face_embeddings)
+        # ArcFace get_feat can return raw vectors. Normalize a copy for both paths.
+        embeddings = np.asarray([fe.embedding for fe in face_embeddings], dtype=np.float32)
+        norms = np.linalg.norm(embeddings, axis=1, keepdims=True)
+        if not np.isfinite(norms).all() or (norms == 0).any():
+            raise ValueError("Invalid embedding norm")
+        embeddings /= norms
         
         # Choose clustering approach based on config
         from config import USE_FAISS_CLUSTERING, FAISS_K_NEIGHBORS
@@ -326,7 +308,7 @@ class FaceClusterer:
             clusterer = HybridFAISSClusterer(
                 k_neighbors=FAISS_K_NEIGHBORS,
                 min_cluster_size=self.min_cluster_size,
-                min_samples=1,
+                min_samples=self.min_samples,
                 metric='cosine',
                 use_gpu=False  # CPU is sufficient for our dataset size
             )
@@ -338,7 +320,7 @@ class FaceClusterer:
             # Use 'euclidean' for normalized vectors (equivalent to cosine)
             clusterer = hdbscan.HDBSCAN(
                 min_cluster_size=self.min_cluster_size,
-                min_samples=1,
+                min_samples=self.min_samples,
                 metric='euclidean', 
                 cluster_selection_method='eom',
                 allow_single_cluster=False
@@ -352,7 +334,7 @@ class FaceClusterer:
         for i, label in enumerate(labels):
             fe = face_embeddings[i]
             if label == -1:
-                # DBSCAN marks outliers/noise with label -1
+                # HDBSCAN marks noise with label -1.
                 unclustered_embeddings.append(fe)
             else:
                 if label not in cluster_data:
@@ -361,8 +343,6 @@ class FaceClusterer:
         
         # Build result list
         clusters = []
-        person_idx = 1
-        
         # Sort clusters by size (largest first) for better UX
         sorted_labels = sorted(
             cluster_data.keys(),
@@ -373,22 +353,21 @@ class FaceClusterer:
         for label in sorted_labels:
             group_embeddings = cluster_data[label]
             
-            # Get unique filenames (one person may appear multiple times per photo)
-            unique_filenames = list(set(fe.filename for fe in group_embeddings))
-            
-            # Note: We removed the redundant min_samples check here because DBSCAN
-            # already enforces this constraint internally. Any cluster that reaches
-            # this point is guaranteed to have >= min_samples members.
-            
+            filenames = list(dict.fromkeys(face.filename for face in group_embeddings))
+            if len(filenames) != len(group_embeddings):
+                # Co-occurrence is a strong signal of a false merge. Keep the
+                # full proposal available so nobody loses a face during review.
+                unclustered_embeddings.extend(group_embeddings)
+                continue
+
             # Select best thumbnail (frontal, sharp, large, confident)
             thumb_path = self._select_best_face(group_embeddings)
             
             clusters.append(PersonCluster(
-                label=f"Person {person_idx}",
-                filenames=unique_filenames,
+                label=f"Person {len(clusters) + 1}",
+                filenames=filenames,
                 thumbnail_path=thumb_path,
                 embeddings=group_embeddings  # Store for face_count_per_file property
             ))
-            person_idx += 1
         
         return clusters, unclustered_embeddings

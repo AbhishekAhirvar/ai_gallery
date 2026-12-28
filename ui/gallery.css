@@ -1,0 +1,48 @@
+[data-testid="stHeader"] { background: transparent; height: 2rem; }
+[data-testid="stMainBlockContainer"] { max-width: 77rem; padding: 2.6rem 3rem 3rem; }
+.vow-masthead {
+    height: 4rem;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    color: #535f53;
+    border-bottom: 1px solid #d8ded4;
+    margin-bottom: 1.5rem;
+    gap: 1rem;
+    font-size: .84rem;
+}
+.vow-wordmark { color: #202c24; font-size: 1.48rem; font-weight: 750; letter-spacing: -.035em; }
+.vow-wordmark span { color: #34624b; }
+.st-key-upload_workspace {
+    background: #e7ebe2;
+    border: 1px solid #d5ded2;
+    border-radius: 1rem;
+    padding: clamp(1.2rem, 4vw, 3.4rem);
+}
+.st-key-upload_workspace h1 {
+    font: 500 clamp(2.55rem, 5.2vw, 4.7rem)/1.02 Georgia, serif;
+    letter-spacing: -.036em;
+    color: #1d3427;
+    padding: .2rem 0 .6rem;
+    max-width: 15ch;
+}
+.st-key-upload_workspace p { max-width: 52ch; }
+[data-testid="stFileUploaderDropzone"] {
+    border: 1px dashed #748675;
+    background: #f8f9f4;
+    border-radius: .7rem;
+}
+[data-testid="stButton"] button, [data-testid="stDownloadButton"] button { min-height: 2.75rem; }
+[data-testid="stImage"] img { border-radius: .55rem; }
+.st-key-cover img { aspect-ratio: 5 / 5.6; object-fit: cover; }
+.stCaption p { overflow-wrap: anywhere; }
+:where(button, input, a):focus-visible { outline: 2px solid #28563f !important; outline-offset: 3px; }
+::selection { color: #17251b; background: #caddbe; }
+@media (max-width: 640px) {
+    [data-testid="stMainBlockContainer"] { padding: 2rem 1rem; }
+    .vow-masthead { margin-bottom: .65rem; }
+    .st-key-upload_workspace { padding: 1.1rem; }
+    .st-key-cover img { aspect-ratio: 16 / 9; }
+    [data-testid="stHorizontalBlock"] { flex-wrap: wrap; }
+    [data-testid="stColumn"] { min-width: min(100%, 10rem); }
+}
