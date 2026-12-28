@@ -34,47 +34,32 @@ def init_session_state():
         st.session_state.no_face_filenames = []
     if 'unclustered_embeddings' not in st.session_state:
         st.session_state.unclustered_embeddings = []
-    if 'upload_id' not in st.session_state:
-        st.session_state.upload_id = None
-    if 'current_view' not in st.session_state:
-        st.session_state.current_view = 'gallery'
 
 
 def main():
     init_session_state()
     apply_custom_css()
     render_header()
-    
-    # Logic: Upload -> Auto Process -> Show Gallery
-    
-    # If not processed, show uploader
+
     if not st.session_state.processed:
         uploaded_files = render_upload_section()
-        
-        # Auto-process if files are present AND different from last upload
         if uploaded_files:
-            # Create unique ID based on file names and sizes
-            current_upload_id = hash(tuple((f.name, f.size) for f in uploaded_files))
-            
-            # Only process if this is a new upload
-            if st.session_state.upload_id != current_upload_id:
-                st.session_state.upload_id = current_upload_id
-                process_photos(uploaded_files)
-    
-    else:
-        if st.session_state.get('failed_count'):
-            st.warning(f"{st.session_state.failed_count} photos could not be processed.")
-        render_gallery(
-            clusters=st.session_state.clusters,
-            file_handler=st.session_state.file_handler,
-            unidentified_filenames=st.session_state.no_face_filenames,
-            unclustered_embeddings=st.session_state.unclustered_embeddings
-        )
+            process_photos(uploaded_files)
+        return
+
+    if st.session_state.get("failed_count"):
+        st.warning(f"{st.session_state.failed_count} photos could not be processed.")
+    render_gallery(
+        clusters=st.session_state.clusters,
+        file_handler=st.session_state.file_handler,
+        unidentified_filenames=st.session_state.no_face_filenames,
+        unclustered_embeddings=st.session_state.unclustered_embeddings,
+    )
 
 
 def process_photos(uploaded_files):
     """Execute processing workflow with parallel preprocessing."""
-    st.info("🚀 Processing photos... please wait.")
+    st.subheader("Grouping your photos")
     
     file_handler = st.session_state.file_handler
     
@@ -87,8 +72,8 @@ def process_photos(uploaded_files):
         image_files = file_handler.extract_images_from_uploads(uploaded_files)
         
         if not image_files:
-            st.session_state.upload_id = None
-            st.error("No valid images found.")
+            file_handler.cleanup()
+            st.error("No supported photos found. Check the ZIP contents or choose individual images.")
             return
 
         # 2. Initialize AI models
@@ -118,9 +103,12 @@ def process_photos(uploaded_files):
         clusters, unclustered_embeddings = clusterer.cluster(all_embeddings)
         clustering_time = time.time() - clustering_start
         
-        # Merge unclustered faces with no-face images for the "Unidentified" bucket
-        unclustered_filenames = list(set([fe.filename for fe in unclustered_embeddings]))
-        final_unidentified_filenames = list(set(no_face_images + unclustered_filenames))
+        # Keep upload order in the review queue even when clustering reorders faces.
+        review_filenames = set(no_face_images)
+        review_filenames.update(face.filename for face in unclustered_embeddings)
+        final_unidentified_filenames = [
+            image.filename for image in image_files if image.filename in review_filenames
+        ]
         
         # ========== PERFORMANCE CALCULATIONS ==========
         total_time = preprocessing_time + clustering_time
@@ -131,6 +119,7 @@ def process_photos(uploaded_files):
         st.session_state.clusters = clusters
         st.session_state.no_face_filenames = final_unidentified_filenames
         st.session_state.unclustered_embeddings = unclustered_embeddings
+        st.session_state.processed_photo_count = total - failed_count
         st.session_state.processed = True
         
         # ========== PERFORMANCE SUMMARY ==========
@@ -161,9 +150,11 @@ def process_photos(uploaded_files):
         st.rerun()
 
     except Exception:
+        import logging
+
+        logging.getLogger(__name__).exception("Album processing failed")
         file_handler.cleanup()
-        st.session_state.upload_id = None
-        st.error("Processing failed. Please check your images and retry.")
+        st.error("Could not finish grouping this album. Check the files and select Group photos to retry.")
 
 
 if __name__ == "__main__":

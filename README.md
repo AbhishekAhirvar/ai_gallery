@@ -1,10 +1,10 @@
-# AI Gallery
+# VowScan · AI Gallery
 
-Group an event album by face, inspect the matches, and download selected photos as a ZIP. One group can contain several people by mistake, and one person can appear in several groups. Review the matches before sharing an album.
+Sort a wedding album by face, review the matches, and download a ZIP of the original photos for each person.
 
 ## Run locally
 
-Use Python 3.12. Run these commands from the repository root.
+Use Python 3.12. From this directory:
 
 ```sh
 python3.12 -m venv .venv
@@ -13,24 +13,31 @@ python -m pip install -r requirements.txt
 python -m streamlit run app.py --server.address 127.0.0.1
 ```
 
-Open [the local gallery](http://127.0.0.1:8501). Start with a few photos of the same people, then try a ZIP containing folders. The first analysis downloads InsightFace’s `buffalo_l` model pack. Allow extra time and disk space for that download. macOS uses CPU ONNX Runtime. For CPU-only Linux, replace the GPU runtime line with `onnxruntime==1.23.2` before installing. Check the model provider’s license before commercial use.
+Open [VowScan in your browser](http://127.0.0.1:8501). macOS uses CPU ONNX Runtime. The requirements select the GPU package on other platforms. For CPU-only Linux, remove the GPU runtime requirement from your install input and install `onnxruntime==1.23.2`. Check the [InsightFace model license](https://github.com/deepinsight/insightface#license) before using the downloaded models commercially.
 
-## Where to look when a photo is missing
+The first analysis downloads the InsightFace `buffalo_l` models. Allow time and disk space for this first run. Install libjpeg-turbo on the machine for optional faster JPEG decoding. The app can fall back to another decoder.
 
-| Stage | What happens | First place to check |
-| --- | --- | --- |
-| Upload | Images and ZIP entries receive unique filenames in temporary storage. | `services/file_handler.py` |
-| Decode | Workers prepare images in parallel and return them in upload order. | `services/batches.py` |
-| Recognition | The detector finds faces and builds embeddings. A failed image is tracked separately from an image with no face. | `services/face_detector.py` |
-| Grouping | HDBSCAN groups normalized embeddings. Some faces can remain unassigned. | `services/face_clusterer.py` |
+## Sort an album
 
-For memory pressure, lower `IMAGE_BATCH_SIZE` (64) or `PREPROCESSING_WORKERS` (4) in `config.py`. Recognition uses a separate batch size. Use photos you have permission to process. The running server handles the uploads and creates temporary files and thumbnails.
+1. Select a ZIP archive or add individual photos. Supported formats include JPEG, PNG, BMP, TIFF and WebP.
+2. Select **Group photos**. The progress bar reports how many images have finished processing.
+3. Open a person’s album to review photos, rename the album, or download an original. Use **Review unmatched photos** to name detected faces that could not be grouped.
+4. Select **Prepare ZIP** to build an export on demand, then **Download ZIP**.
 
-## Test
+A person can appear in multiple albums, and an album can contain incorrect matches. VowScan sends a proposed match to review if it includes multiple face detections from one photo. Verify results before sharing them. Start with a small set of known photos.
+
+The Streamlit server processes uploaded photos and keeps temporary files for the session. **Start over** clears the current album’s temporary workspace. Only upload photos you have permission to process.
+
+## Maintain the project
+
+- [Architecture and troubleshooting](docs/ARCHITECTURE.md) explains the active app, services and limits.
+- [Grouping evaluation](docs/GROUPING_EVALUATION.md) reproduces the four-person review case and defines what to measure on representative albums.
+- [Benchmark notes](benchmarks/README.md) and [historical documents](docs/archive) record experiments. CPU and GPU results depend on the machine and workload.
+- The [standalone benchmark dashboard](dashboard/README_DASHBOARD.md) is separate from the active Streamlit UI.
 
 ```sh
 python -m pip install 'pytest>=8,<9'
 python -m pytest -q tests
 ```
 
-The tests use synthetic images and embeddings. They cover ZIP extraction, cleanup, corrupt images, ordered processing, partial batches and clustering. The scripts in `experiments/` are separate model experiments.
+Tests use synthetic data and cover batch processing, cleanup, clustering and gallery navigation without downloading recognition models.
