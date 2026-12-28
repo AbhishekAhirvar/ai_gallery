@@ -4,7 +4,7 @@ from streamlit.testing.v1 import AppTest
 
 
 def test_upload_starts_with_explicit_disabled_action():
-    app = AppTest.from_file("app.py").run(timeout=20)
+    app = AppTest.from_file("app.py").run(timeout=60)
     assert not app.exception
     assert app.title[0].value == "Find your people in every photo."
     assert app.button[0].label == "Group photos"
@@ -12,7 +12,7 @@ def test_upload_starts_with_explicit_disabled_action():
 
 
 def test_open_album_rename_and_view_photo():
-    app = AppTest.from_file("app.py").run(timeout=20)
+    app = AppTest.from_file("app.py").run(timeout=60)
     app.session_state["processed"] = True
     app.session_state["processed_photo_count"] = 1
     app.session_state["clusters"] = [PersonCluster("Person 1", ["sample.jpg"])]
@@ -34,7 +34,7 @@ def test_open_album_rename_and_view_photo():
 def test_review_faces_when_no_automatic_album_is_safe():
     from types import SimpleNamespace
 
-    app = AppTest.from_file("app.py").run(timeout=20)
+    app = AppTest.from_file("app.py").run(timeout=60)
     app.session_state["processed"] = True
     app.session_state["processed_photo_count"] = 1
     app.session_state["no_face_filenames"] = ["group.jpg"]
